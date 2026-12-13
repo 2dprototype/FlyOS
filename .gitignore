@@ -18,4 +18,3 @@ screenshot-*.bmp
 .idea/
 .DS_Store
 Thumbs.db
-/third_party/SDL3
