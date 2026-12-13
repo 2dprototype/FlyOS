@@ -1,0 +1,25 @@
+# coordinates are dp on the default 360x720 screen
+wait 2500
+shot 01_home
+tap 180 14
+shot 02_quick_settings
+key back
+type calculator
+key enter
+type 12+7*3.5
+key enter
+shot 03_calculator
+key home
+event +CMT:01800000002| See you at 5
+shot 04_notification
+key recents
+shot 05_open_apps
+key home
+type terminal
+key enter
+type sh /sd/demo.sh
+key enter
+shot 06_terminal
+key home
+event +CLIP:01700000001
+shot 07_incoming_call

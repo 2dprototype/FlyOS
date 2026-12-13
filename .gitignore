@@ -1,0 +1,21 @@
+# build output
+build/
+os_source/build/
+os_source/flyos.bin
+os_source/sd.img
+os_source/hello.fly
+os_source/flyemu-headless
+os_source/screenshots/
+cmake-build-*/
+CMakeCache.txt
+CMakeFiles/
+# runtime
+screenshot-*.bmp
+*.o
+*.exe
+# editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+/third_party/SDL3
