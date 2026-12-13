@@ -22,6 +22,7 @@ void net_refresh(){
   if(modem("AT+NET?",r,160)&&r[0]=='+'&&r[1]=='N'){ char f[5][48]; int fi=0,k=0; for(const char* q=r+5;*q&&*q!='\n'&&fi<5;q++){ if(*q=='|'){ f[fi][k]=0; fi++; k=0; } else if(k<47) f[fi][k++]=*q; } f[fi][k]=0;
     if(fi>=4){ netst.type=f[0][0]=='w'?1:f[0][0]=='e'?2:0; str_cpy(netst.name,f[1],32); str_cpy(netst.ip,f[2],24); netst.sig=num_at(f[3]); netst.peers=num_at(f[4]); } }
   if(modem("AT+CBC",r,160)&&starts(r,"+CBC:")){ const char* c=r+5; netst.chg=num_at(c); while(*c&&*c!=',') c++; netst.bat=*c?num_at(c+1):-1; }
+  if(modem("AT+BT?",r,160)&&starts(r,"+BT:")){ const char* c=r+4; netst.btpresent=num_at(c); while(*c&&*c!='|') c++; netst.bton=*c?num_at(c+1):0; }
   if(!netst.number[0]&&modem("AT+CNUM",r,160)&&starts(r,"+CNUM:")){ const char* c=r+6; while(*c==' ') c++; int i=0; while(*c>='0'&&*c<='9'&&i<23) netst.number[i++]=*c++; netst.number[i]=0; }
   if(!netst.host[1]||str_eq(netst.host,"host")){ if(modem("AT+HOST",r,160)&&starts(r,"+HOST:")){ const char* c=r+6; while(*c==' ') c++; int i=0; while(*c&&*c!='\n'&&i<39) netst.host[i++]=*c++; netst.host[i]=0; } }
 }

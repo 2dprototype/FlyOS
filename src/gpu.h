@@ -31,7 +31,7 @@ struct Gpu {
   void resize(int w,int h,float d){
     dpW=std::max(160,std::min(w,2000)); dpH=std::max(160,std::min(h,2000)); density=std::max(0.75f,std::min(d,4.0f));
     W=(int)std::lround(dpW*density); H=(int)std::lround(dpH*density);
-    back.assign((size_t)W*H,0xFF000000u); front=back; wallKey=~0ull; cache.clear(); noclip();
+    back.assign((size_t)W*H,0xFF000000u); front=back; wallKey=~0ull; cache.clear(); masks.clear(); maskBytes=0; noclip();
   }
 
   // ---- fonts: every .ttf in the folder. Name-Regular / -Bold / -SemiBold / -Light form a family ----
@@ -227,10 +227,52 @@ struct Gpu {
     }
     for(int y=cy0;y<cy1;y++) memcpy(&back[(size_t)y*W+cx0],&wall[(size_t)y*W+cx0],(size_t)std::max(0,cx1-cx0)*4);
   }
-  void blit(const uint32_t* src,int sw,int sh,int x,int y,int w,int h){
+  void blit(const uint32_t* src,int sw,int sh,int x,int y,int w,int h,bool alpha=false){
     int X=px(x),Y=px(y)+layerY,Wd=px(w),Hd=px(h); if(Wd<1||Hd<1) return;
     for(int j=std::max(0,cy0-Y);j<Hd&&Y+j<cy1;j++) for(int i=std::max(0,cx0-X);i<Wd&&X+i<cx1;i++)
-      put(X+i,Y+j,src[(j*sh/Hd)*sw+i*sw/Wd]|0xFF000000u,1);
+      { uint32_t c=src[(j*sh/Hd)*sw+i*sw/Wd]; put(X+i,Y+j,alpha?c:(c|0xFF000000u),1); }
+  }
+
+  // ---- icon engine: filled polygon icons (compiled from SVG by tools/mkicons.py), cached as coverage masks ----
+  struct Mask { int S=0; std::vector<uint8_t> a; };
+  std::map<uint64_t,Mask> masks; size_t maskBytes=0;
+  const Mask& iconMask(const uint8_t* rec,uint32_t addr,int S,const uint8_t* end){
+    uint64_t k=((uint64_t)addr<<20)^(uint64_t)S; auto it=masks.find(k); if(it!=masks.end()) return it->second;
+    if(maskBytes>(4u<<20)){ masks.clear(); maskBytes=0; }
+    Mask m; m.S=S; m.a.assign((size_t)S*S,0);
+    struct E{ float x0,y0,x1,y1; int dir; }; std::vector<E> es; bool eo=rec[0]&1; int ns=rec[1]; const uint8_t* p=rec+2;
+    float sc=S/16.0f;
+    for(int s=0;s<ns&&p+2<=end;s++){
+      int n=p[0]|(p[1]<<8); p+=2; if(p+n*2>end) break; std::vector<std::pair<float,float>> v(n);
+      for(int i=0;i<n;i++) v[i]={((p[i*2]/15.0f)-0.5f)*sc,((p[i*2+1]/15.0f)-0.5f)*sc};
+      p+=n*2;
+      for(int i=0;i<n;i++){ auto a=v[i],b=v[(i+1)%n]; if(a.second==b.second) continue;
+        if(a.second<b.second) es.push_back({a.first,a.second,b.first,b.second,1}); else es.push_back({b.first,b.second,a.first,a.second,-1}); }
+    }
+    const int SUB=8; std::vector<std::pair<float,int>> xs; std::vector<float> acc(S);
+    for(int y=0;y<S;y++){
+      std::fill(acc.begin(),acc.end(),0.0f);
+      for(int sy=0;sy<SUB;sy++){
+        float yy=y+(sy+0.5f)/SUB; xs.clear();
+        for(auto& e:es) if(yy>=e.y0&&yy<e.y1) xs.push_back({e.x0+(yy-e.y0)*(e.x1-e.x0)/(e.y1-e.y0),e.dir});
+        std::sort(xs.begin(),xs.end()); int w=0;
+        for(size_t i=0;i+1<xs.size();i++){
+          w+=xs[i].second; bool in=eo?(i&1)==0:w!=0; if(!in) continue;
+          float xa=std::max(0.0f,xs[i].first), xb=std::min((float)S,xs[i+1].first); if(xb<=xa) continue;
+          int ia=(int)xa, ib=(int)xb;
+          if(ia==ib) acc[ia]+=xb-xa; else { acc[ia]+=ia+1-xa; for(int x=ia+1;x<ib;x++) acc[x]+=1; if(ib<S) acc[ib]+=xb-ib; }
+        }
+      }
+      for(int x=0;x<S;x++) m.a[(size_t)y*S+x]=(uint8_t)std::min(255.0f,acc[x]*255.0f/SUB+0.5f);
+    }
+    maskBytes+=m.a.size(); return masks.emplace(k,std::move(m)).first->second;
+  }
+  void path(const uint8_t* rec,uint32_t addr,const uint8_t* end,float cx,float cy,float size,uint32_t col){
+    int S=std::max(4,(int)std::lround(size*density)); if(S>512) return;
+    const Mask& m=iconMask(rec,addr,S,end);
+    int ox=(int)std::lround(cx*density-S/2.0f), oy=(int)std::lround(cy*density-S/2.0f)+layerY;
+    for(int j=0;j<S;j++){ int y=oy+j; if(y<cy0||y>=cy1) continue;
+      for(int i=0;i<S;i++){ uint8_t a=m.a[(size_t)j*S+i]; if(a) put(ox+i,y,col,a/255.0f); } }
   }
   void present(){ front.swap(back); back=front; noclip(); layerY=0; layerA=256; }
 };

@@ -158,7 +158,7 @@ static bool fetch(const char* url,char* text,int cap){
   Str q; q.s("AT+HTTPGET=").s(host).s(",80,").s(*h?h:"/");
   bool ok=modem(q.b,raw,3072); if(ok) html_to_text(raw,text,cap); kfree(raw); return ok;
 }
-void app_web(){
+static void app_web_old(){
   static char url[80], body[3072]; int scroll=0, end=0; ui_reset();
   if(!*body) str_cpy(body,"Type an address to read a page.\n\nFlyOS shows text only, over plain HTTP. Secure (https) sites will not load.",3072);
   for(;;){

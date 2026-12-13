@@ -25,6 +25,7 @@ inline void g_clip(int x,int y,int w,int h){ gpu(GC_CLIP,x,y,w,h); }
 inline void g_noclip(){ gpu(GC_NOCLIP); }
 inline void g_wall(int style,Col base,Col accent,Col accent2){ gpu(GC_WALL,style,base,accent,accent2); }
 inline void g_blit(const u32* src,int sw,int sh,int x,int y,int w,int h){ gpu(GC_BLIT,(u32)src,sw,sh,x,y,w,h); }
+inline void g_blita(const u32* src,int sw,int sh,int x,int y,int w,int h){ gpu(GC_BLIT,(u32)src,sw,sh,x,y,w,h,1); }
 inline void g_layer(int dy,int alpha){ gpu(GC_LAYER,dy,alpha); }
 // fixed point trig: angle 0..255 = full turn, result 16.16
 inline i32 fmul(i32 a,i32 b){ return (i32)(((i64)a*b)>>16); }

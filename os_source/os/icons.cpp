@@ -37,7 +37,7 @@ static const unsigned char ICONS[I_COUNT][64]={
  /*power*/  {A,12,13,8,20,140, L,2,12,3,12,11},
  /*file*/   {L,8,6,3,14,3,19,8,19,21,5,21,5,4,6,3,6,3, L,3,14,3,14,8,19,8},
 };
-void icon(int id,int cx,int cy,int size,Col col){
+static void icon_stroke(int id,int cx,int cy,int size,Col col){
   if(id<0||id>=I_COUNT) return;
   const unsigned char* p=ICONS[id]; int ox=cx*16-size*8, oy=cy*16-size*8, w=size*16/13;
   auto X=[&](int v){ return ox+v*size*2/3; }; auto Y=[&](int v){ return oy+v*size*2/3; };
@@ -53,3 +53,32 @@ void icon(int id,int cx,int cy,int size,Col col){
       p+=op==A?5:3; }
   }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Icon engine. fly_icons is a blob built by tools/mkicons.py from icons-main/*.svg (2078 icons).
+// Lookup: FNV-1a name hash -> binary search. The GPU rasterises each icon once per size into a cached
+// coverage mask (GC_PATH), so drawing an icon costs one MMIO command and a masked blit.
+extern "C" const unsigned char fly_icons[];
+static u32 fnv(const char* s){ u32 h=2166136261u; while(*s) h=(h^(u8)*s++)*16777619u; return h; }
+static u32 rd32(const u8* p){ return p[0]|(p[1]<<8)|(p[2]<<16)|((u32)p[3]<<24); }
+int icon_count(){ return (int)rd32(fly_icons+4); }
+static const u8* find_raw(const char* name){
+  const u8* idx=fly_icons+8; int lo=0, hi=icon_count()-1; u32 h=fnv(name);
+  while(lo<=hi){ int m=(lo+hi)/2; u32 v=rd32(idx+m*8); if(v==h) return fly_icons+rd32(idx+m*8+4); if(v<h) lo=m+1; else hi=m-1; }
+  return 0; }
+const u8* icon_find(const char* name){                 // names are string literals: cache by pointer
+  struct E { const char* n; const u8* r; }; static E c[128]; E& e=c[((u32)name>>2)&127];
+  if(e.n==name&&e.r) return e.r; const u8* r=find_raw(name); if(r){ e.n=name; e.r=r; } return r; }
+void icon_n(const char* name,int cx,int cy,int size,Col col){
+  const u8* r=icon_find(name); if(r) gpu(GC_PATH,(u32)r,cx*16,cy*16,size*16,col); }
+static const char* const N_LINE[I_COUNT]={"telephone","chat-dots","person","globe2","folder2","journal-text","terminal","calculator","clock","calendar3",
+  "brush","controller","box","activity","gear","arrow-left","house","layers","bell","lightbulb","moon","lock","search","plus-lg","trash3","check-lg","x-lg",
+  "chevron-right","chevron-left","backspace","send","power","file-earmark"};
+static const char* const N_FILL[I_COUNT]={"telephone-fill","chat-dots-fill","person-fill","globe2","folder-fill","journal-text","terminal-fill","calculator-fill","clock-fill","calendar3-fill",
+  "brush-fill","controller","box-fill","activity","gear-fill","arrow-left","house-fill","layers-fill","bell-fill","lightbulb-fill","moon-fill","lock-fill","search","plus-lg","trash3-fill","check-lg","x-lg",
+  "chevron-right","chevron-left","backspace-fill","send-fill","power","file-earmark-fill"};
+static void draw_id(const char* const* names,int id,int cx,int cy,int size,Col col){
+  if(id<0||id>=I_COUNT) return; const u8* r=icon_find(names[id]);
+  if(r) gpu(GC_PATH,(u32)r,cx*16,cy*16,(size*17/16)*16,col); else icon_stroke(id,cx,cy,size,col); }
+void icon(int id,int cx,int cy,int size,Col col){ draw_id(N_LINE,id,cx,cy,size,col); }
+void iconf(int id,int cx,int cy,int size,Col col){ draw_id(N_FILL,id,cx,cy,size,col); }

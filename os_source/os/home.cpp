@@ -26,7 +26,7 @@ static void launch(int app){
   if(running[slot].pid) task_kill(running[slot].pid);              // oldest app makes room
   running[slot].pid=0; task_crashed();
   Str s; s.s("launch ").s(APPS[app].name); klog(s.b);
-  int pid=task_spawn(APPS[app].name,app_main,(void*)&APPS[app],32768);
+  int pid=task_spawn(APPS[app].name,app_main,(void*)&APPS[app],str_eq(APPS[app].name,"Web")?196608:32768);
   if(pid<0){ notify("Low memory","Close an app and try again."); return; }
   running[slot]={app,pid,0}; show(slot);
 }
@@ -35,7 +35,7 @@ int ws_state(int i){ if(i<0||i>4) return 0; Running& r=running[i]; if(!r.pid||!t
 static bool app_running(int app){ for(int i=0;i<5;i++) if(running[i].pid&&running[i].app==app&&task_alive(running[i].pid)) return true; return false; }
 static void squircle(int x,int y,int s,const App& a,bool ring){
   if(ring) g_rect(x-4,y-4,s+8,s+8,s/2+4,th.card2);
-  g_rect(x,y,s,s,s/2,a.b); icon(a.icon,x+s/2,y+s/2,s*11/20,0xFFFFFFFF); }
+  g_rect(x,y,s,s,s/2,a.b); iconf(a.icon,x+s/2,y+s/2,s*11/20,0xFFFFFFFF); }
 static const char* const MONTHS[12]={"January","February","March","April","May","June","July","August","September","October","November","December"};
 static const char* const DAYS[7]={"Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"};
 static void date_str(char* out){
@@ -70,9 +70,10 @@ void lockscreen(){
   shade_open=false; want_lock=false; ui_reset();
 }
 
+static const char* tile_iname;
 static void tile(int x,int y,int w,int h,int ic,const char* l1,const char* l2,bool on,bool dis){
   g_rect(x,y,w,h,22,on?th.accent:th.card);
-  Col c=on?th.onacc:dis?fade(th.dim,150):th.text; icon(ic,x+w/2,y+h/2-9,20,c);
+  Col c=on?th.onacc:dis?fade(th.dim,150):th.text; if(tile_iname){ icon_n(tile_iname,x+w/2,y+h/2-9,20,c); tile_iname=0; } else icon(ic,x+w/2,y+h/2-9,20,c);
   g_center(x+w/2,y+h-26,l1,11,c,FACE_BOLD,w-6); g_center(x+w/2,y+h-13,l2,10,on?th.onacc:th.dim,FACE_UI,w-6); }
 void net_details(){
   Str s; if(netst.type==0) s.s("No network.\nConnect this computer to Wi-Fi or Ethernet. Calls, SMS and Web need it.");
@@ -91,7 +92,7 @@ static void shade(){
     Str ph; ph.d(netst.peers).s(" online");
     tile(12,y0,tw,th_,I_GLOBE,nl,sg.b,netst.type!=0,false);
     tile(12+(tw+gap),y0,tw,th_,I_PHONE,"Phone",ph.b,netst.type!=0,false);
-    tile(12+(tw+gap)*2,y0,tw,th_,I_PULSE,"Bluetooth","no adapter",false,true);
+    tile(12+(tw+gap)*2,y0,tw,th_,I_PULSE,"Bluetooth",netst.btpresent>0?(cfg.bt&&!cfg.airplane?"on":"off"):"no adapter",cfg.bt&&!cfg.airplane&&netst.btpresent>0,netst.btpresent<=0);
     tile(12+(tw+gap)*3,y0,tw,th_,I_MOON,"Dark",cfg.dark?"on":"off",cfg.dark!=0,false);
     int y1=y0+th_+gap;
     tile(12,y1,tw,th_,I_BELL,"Quiet",cfg.dnd?"on":"off",cfg.dnd!=0,false);
@@ -99,13 +100,15 @@ static void shade(){
     tile(12+(tw+gap)*2,y1,tw,th_,I_LOCK,"Lock","",false,false);
     tile(12+(tw+gap)*3,y1,tw,th_,I_POWER,"Power","",false,false);
     for(int i=0;i<8;i++){ int cx=12+(tw+gap)*(i%4), cy=i<4?y0:y1; if(hit(cx,cy,tw,th_)){
-      if(i==0||i==1){ net_details(); }
-      if(i==2) message("Bluetooth","This emulator exposes no Bluetooth adapter, so Bluetooth does not work here.");
+      if(i==0){ wifi_screen(); return; } if(i==1){ net_details(); }
+      if(i==2&&netst.btpresent>0){ cfg.bt^=1; config_save(); radio_apply(); }
       if(i==3){ cfg.dark^=1; config_apply(); config_save(); } if(i==4){ cfg.dnd^=1; config_save(); }
       if(i==5){ cfg.accent=(cfg.accent+1)%NTHEMES; config_apply(); config_save(); }
       if(i==6){ want_lock=true; return; }
       if(i==7){ const char* it[2]={"Restart","Shut down"}; int a=menu("Power",it,2); if(a==0) reg(R_POWER)=2; if(a==1) reg(R_POWER)=1; } } }
-    int y=y1+th_+16;
+    int y2=y1+th_+gap; tile_iname="airplane-fill"; tile(12,y2,tw,th_,I_SEND,"Airplane",cfg.airplane?"on":"off",cfg.airplane!=0,false);
+    if(hit(12,y2,tw,th_)){ cfg.airplane^=1; config_save(); radio_apply(); }
+    int y=y2+th_+16;
     card(12,y,W-24,44); g_text(26,y+6,"Brightness",12,th.dim);
     int sx=26, sw=W-52, sy=y+28;
     g_rect(sx,sy-3,sw,6,3,th.card2); g_rect(sx,sy-3,sw*(cfg.bright-20)/80,6,3,th.accent); g_disc(sx+sw*(cfg.bright-20)/80,sy,8,th.text);

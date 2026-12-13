@@ -27,7 +27,7 @@ add_executable(flyemu src/main.cpp)
 target_link_libraries(flyemu PRIVATE SDL3::SDL3)
 if(WIN32)
   set_target_properties(flyemu PROPERTIES WIN32_EXECUTABLE TRUE)
-  target_link_libraries(flyemu PRIVATE ws2_32 iphlpapi)
+  target_link_libraries(flyemu PRIVATE ws2_32 iphlpapi winhttp)
   target_link_options(flyemu PRIVATE -static)   # no MinGW runtime DLLs needed
 endif()
 

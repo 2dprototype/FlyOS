@@ -27,6 +27,7 @@
 #include "hw.h"
 #include "gpu.h"
 #include "net.h"
+#include "hostnet.h"
 
 static HostMon& hostmon(){ static HostMon m; static bool on=false; if(!on){ on=true; m.start(); } return m; }
 static PhoneNet& phonenet(){ static PhoneNet n; static bool on=false; if(!on){ on=true; const char* f=getenv("FLYOS_NUMBER"); n.start(hostmon().get().host,f?f:""); } return n; }
@@ -43,8 +44,10 @@ struct Board : Bus {
   std::fstream sd; std::deque<char> mrx, urc; std::deque<uint32_t> input; std::string mline, last_fault, serial, clipboard;
   std::deque<uint32_t> beeps;
   HostMon& mon=hostmon(); PhoneNet& net=phonenet();
+  Fetch fetchj; Wifi wifi; Probe probe; bool airplane=false, btOn=true; uint32_t net_dst=0, net_off=0;
+  bool probed=false;
   void service(){                                  // real devices: call every ~10 ms
-    HostInfo h=mon.get(); net.net_up=h.type[0]!='n'||getenv("FLYOS_FORCE_NET");
+    HostInfo h=mon.get(); net.net_up=!airplane&&(h.type[0]!='n'||getenv("FLYOS_FORCE_NET"));
     net.poll(); while(!net.urc.empty()){ feed(urc,net.urc.front()+"\n"); net.urc.pop_front(); } }
 
   Board(Gpu& g):gpu(g){ g.family=0; g.textScale=1; cpu.soft=[this](int v){ if(v==0x80) cpu.interrupt(vec[1]); else if(v==0x81) cpu.interrupt(vec[2]); else cpu.fault("unknown int"); }; }
@@ -94,7 +97,9 @@ struct Board : Bus {
       case GC_WALL: gpu.wallpaper(a[0],garg[1],garg[2],garg[3]); break;
       case GC_BLIT:{ uint32_t src=garg[0]; uint64_t n=(uint64_t)garg[1]*garg[2];
         if(!n || garg[1]>1024 || garg[2]>1024 || (src&3) || src+n*4>RAM_SIZE) cpu.fault("blit out of range");
-        gpu.blit((const uint32_t*)(ram+src),a[1],a[2],lim(a[3]),lim(a[4]),lim(a[5]),lim(a[6])); break; }
+        gpu.blit((const uint32_t*)(ram+src),a[1],a[2],lim(a[3]),lim(a[4]),lim(a[5]),lim(a[6]),a[7]!=0); break; }
+      case GC_PATH:{ uint32_t ad=garg[0]; if(ad<LOAD_ADDR||ad+8>RAM_SIZE) cpu.fault("icon out of range");
+        gpu.path(ram+ad,ad,ram+RAM_SIZE,a[1]/16.0f,a[2]/16.0f,a[3]/16.0f,garg[4]); break; }
       case GC_LAYER: gpu.layerY=gpu.px((float)a[0]); gpu.layerA=std::max(0,std::min(a[1],256)); break;
       case GC_FONTNAME:{ uint32_t d=garg[1]; if(d<guard||d>RAM_SIZE-24) cpu.fault("font name out of range");
         std::string n=gpu.families.empty()?"":gpu.families[garg[0]%gpu.families.size()].name;
@@ -117,6 +122,9 @@ struct Board : Bus {
       case R_DPI: return (uint32_t)std::lround(160*gpu.density);
       case R_FONTS: return (uint32_t)gpu.families.size();
       case G_RESULT: return gres;
+      case R_NET_STATE: return (uint32_t)fetchj.state.load();
+      case R_NET_SIZE: return fetchj.state==2?fetchj.size():0;
+      case R_NET_KIND: return (uint32_t)fetchj.kind; case R_NET_W: return (uint32_t)fetchj.w; case R_NET_H: return (uint32_t)fetchj.h;
       default: return 0; }
     cpu.fault("bad memory read");
   }
@@ -142,7 +150,10 @@ struct Board : Bus {
         if(v==1){ memset(ram+daddr,0,512); sd.seekg((std::streamoff)lba*512); sd.read((char*)ram+daddr,512); }
         else { sd.seekp((std::streamoff)lba*512); sd.write((char*)ram+daddr,512); sd.flush(); }
         cpu.cycles+=2000; break;
-      case R_MODEM_TX: if(v=='\n'){ modem(mline); mline.clear(); } else if(mline.size()<300) mline+=(char)v; break;
+      case R_MODEM_TX: if(v=='\n'){ modem(mline); mline.clear(); } else if(mline.size()<1500) mline+=(char)v; break;
+      case R_NET_DST: net_dst=v; break; case R_NET_OFF: net_off=v; break;
+      case R_NET_GO:{ if(fetchj.state!=2||net_dst<guard||(uint64_t)net_dst+v>RAM_SIZE) break; uint32_t sz=fetchj.size();
+        if(net_off<sz){ uint32_t n=std::min(v,sz-net_off); memcpy(ram+net_dst,fetchj.data()+net_off,n); } break; }
       case G_CMD: draw(v); break;
     }
   }
@@ -154,7 +165,7 @@ struct Board : Bus {
     freeaddrinfo(res); return s;
   }
   void modem(const std::string& c){                  // modem backed by the host: real network, UDP phone network
-    std::string rep="OK\n"; HostInfo h=mon.get(); bool up=h.type[0]!='n'||getenv("FLYOS_FORCE_NET");
+    std::string rep="OK\n"; HostInfo h=mon.get(); bool up=!airplane&&(h.type[0]!='n'||getenv("FLYOS_FORCE_NET")); if(!probed){ probed=true; probe.start(); }
     if(c.rfind("AT+CUSD=",0)==0) rep="+CME: NO SIM CARD\nERROR\n";
     else if(c=="AT+CSQ"){ int q=!up?99:h.type[0]=='w'?h.signal*31/100:31; rep="+CSQ: "+std::to_string(q)+",0\nOK\n"; }
     else if(c=="AT+CBC") rep="+CBC: "+std::to_string(h.charging)+","+std::to_string(h.battery)+"\nOK\n";
@@ -165,8 +176,26 @@ struct Board : Bus {
     else if(c=="ATA") net.answer();
     else if(c=="ATH") net.hangup();
     else if(c.rfind("AT+CMGS=",0)==0){ std::string a=c.substr(8); size_t i=a.find(','); if(i==std::string::npos||!net.sms(a.substr(0,i),a.substr(i+1))) rep="+CME: NOT DELIVERED\nERROR\n"; }
-    else if(c.rfind("AT+PING=",0)==0){ sock_t s=dial(c.substr(8),"80"); if(s==BAD_SOCK) rep="ERROR\n"; else { sock_close(s); rep="reply from "+c.substr(8)+" (tcp/80)\nOK\n"; } }
-    else if(c.rfind("AT+HTTPGET=",0)==0){
+    else if(c=="AT+WIFISCAN"){ wifi.do_scan(h.type[0]=='w'?h.name:""); }
+    else if(c=="AT+WIFI?"){ std::string r="+WIFI:"+std::to_string(wifi.scan.load())+"|"+(airplane?"0":wifi.radio?"1":"0")+"|"+(h.type[0]=='w'?h.name:"")+"\n";
+      if(wifi.scan==2) for(auto& n:wifi.nets) r+=n.ssid+"|"+std::to_string(n.sig)+"|"+(n.open?"0":"1")+"|"+(n.saved?"1":"0")+"|"+(h.type[0]=='w'&&n.ssid==h.name?"1":"0")+"\n"; rep=r+"OK\n"; }
+    else if(c.rfind("AT+WIFICONN=",0)==0){ std::string a=c.substr(12); size_t i=a.find('\x01'); std::string ss=a.substr(0,i), pw=i==std::string::npos?"":a.substr(i+1), sec="WPA2-Personal";
+      for(auto& n:wifi.nets) if(n.ssid==ss) sec=n.sec; if(pw.empty()&&sec!="Open"){ bool sv=false; for(auto& n:wifi.nets) if(n.ssid==ss&&n.saved) sv=true; if(!sv) sec="Open"; }
+      if(airplane){ wifi.msg="Airplane mode is on"; wifi.job=3; } else wifi.connect(ss,pw,sec); }
+    else if(c=="AT+WIFIDISC") wifi.disconnect();
+    else if(c.rfind("AT+WIFIFORGET=",0)==0) wifi.forget(c.substr(14));
+    else if(c=="AT+WIFIJOB?"){ int j=wifi.job; rep="+WIFIJOB:"+std::to_string(j)+"|"+wifi.msg+"\nOK\n"; if(j>=2) wifi.job=0; }
+    else if(c.rfind("AT+AIRPLANE=",0)==0){ airplane=c[12]=='1'; if(airplane) wifi.nets.clear(); }
+    else if(c.rfind("AT+BT=",0)==0) btOn=c[6]=='1';
+    else if(c=="AT+BT?") rep=std::string("+BT:")+std::to_string(probe.bt.load())+"|"+(btOn&&!airplane?"1":"0")+"|"+probe.btname+"\nOK\n";
+    else if(c.rfind("AT+DNS=",0)==0){ std::string ip=up?dns_lookup(c.substr(7)):""; rep=ip.empty()?"ERROR\n":"+DNS: "+ip+"\nOK\n"; }
+    else if(c.rfind("AT+FETCH=",0)==0||c.rfind("AT+IMG=",0)==0){ bool img=c[3]=='I'; std::string a=c.substr(img?7:9); int mw=0;
+      if(img){ size_t i=a.find(','); mw=atoi(a.c_str()); a=i==std::string::npos?"":a.substr(i+1); }
+      if(!up||a.empty()) rep="ERROR\n"; else fetchj.start(a,mw); }
+    else if(c=="AT+FETCHCANCEL"){ fetchj.gen++; fetchj.state=0; }
+    else if(c.rfind("AT+PING=",0)==0){ auto t0=std::chrono::steady_clock::now(); sock_t s=up?dial(c.substr(8),"80"):BAD_SOCK; if(s==BAD_SOCK) rep="ERROR\n"; else { sock_close(s);
+      long ms=(long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-t0).count(); rep="reply from "+c.substr(8)+" time="+std::to_string(ms)+"ms (tcp/80)\nOK\n"; } }
+    else if(c.rfind("AT+HTTPGET=",0)==0&&up){
       std::string a=c.substr(11); size_t i=a.find(','), j=i==std::string::npos?i:a.find(',',i+1); sock_t s=BAD_SOCK;
       if(j!=std::string::npos) s=dial(a.substr(0,i),a.substr(i+1,j-i-1));
       if(s==BAD_SOCK) rep="ERROR\n"; else {

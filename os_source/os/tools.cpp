@@ -228,8 +228,8 @@ static Row setting_row(int i,void*){
     case 11: return {"Storage",0,0,I_FOLDER};
     case 12: return {"About FlyOS",0,0,I_GEAR};
     case 13: return {"Power",0,0,I_POWER};
-    case 14: return {"Network and phone",0,netst.type==1?netst.name:netst.type==2?"LAN":"Offline",I_GLOBE};
-    default: return {"Bluetooth",0,"Not supported",I_PULSE};
+    case 14: return {"Wi-Fi and network",0,cfg.airplane?"Airplane":netst.type==1?netst.name:netst.type==2?"LAN":"Offline",-1,"wifi"};
+    default: return {"Bluetooth",0,netst.btpresent>0?(cfg.bt?"On":"Off"):"No adapter",-1,"bluetooth"};
   }
 }
 void app_settings(){
@@ -254,8 +254,8 @@ void app_settings(){
       if(got==12){ Str s; s.s("FlyOS 3.0\nKernel image ").d(kernel_bytes()/1024).s(" KB\nUptime ").d(millis()/1000).s(" s\n\nFonts: Inter and JetBrains Mono, SIL OFL."); message("About",s.b); }
       if(got==13){ static const char* const P[3]={"Lock","Restart","Shut down"}; static const int IC[3]={I_LOCK,I_BACK,I_POWER}; int a=menu("Power",P,3,IC);
         if(a==0){ want_lock=true; go_home(); } if(a==1) reg(R_POWER)=2; if(a==2) reg(R_POWER)=1; }
-      if(got==14) net_details();
-      if(got==15) message("Bluetooth","This emulator exposes no Bluetooth adapter, so Bluetooth does not work here.");
+      if(got==14) wifi_screen();
+      if(got==15) wifi_screen();
       config_apply(); config_save(); in={}; }
     if(!frame()) return;
   }

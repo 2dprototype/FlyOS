@@ -20,14 +20,15 @@ void config_apply(){
   if(cfg.dark) th={p.bg,fade(p.card,255),fade(p.text,26),p.text,p.dim,p.acc,p.acc2,p.danger,p.ok,0,p.bg};
   else         th={p.lbg,fade(p.lcard,255),fade(p.ltext,22),p.ltext,p.ldim,p.lacc,p.lacc2,p.danger,p.ok,0,0xFFFFFFFF};
   reg(R_BRIGHT)=cfg.bright; reg(R_TEXTSCALE)=cfg.textscale; reg(R_FONT)=cfg.family;
+  radio_apply();
 }
 void config_save(){
   if(!fs_write("/sd/settings.cfg",(const char*)&cfg,sizeof cfg)) fs_write("/etc/settings.cfg",(const char*)&cfg,sizeof cfg);
 }
 void config_load(){
-  Config c; const u32 MAGIC=0x46593301;
+  Config c; const u32 MAGIC=0x46593302;
   if((fs_read("/sd/settings.cfg",(char*)&c,sizeof c)==sizeof c||fs_read("/etc/settings.cfg",(char*)&c,sizeof c)==sizeof c)&&c.magic==MAGIC) cfg=c;
-  else cfg={MAGIC,1,0,3,0,100,100,0,1,420,0,120,0,0};
+  else cfg={MAGIC,1,0,3,0,100,100,0,1,420,0,120,0,0,0,1};
   config_apply();
 }
 
@@ -74,22 +75,44 @@ void go_home(){
 }
 
 // ---- system bars ----
+// Smart status bar. Every item reports its width, then items are dropped in a fixed order of importance until
+// the row fits: network name, battery %, Bluetooth, alarm, quiet, airplane, notification count. The clock, the
+// network icon and the battery icon are never dropped, so nothing can overlap at any screen width.
+enum { SB_LABEL, SB_PCT, SB_BT, SB_ALARM, SB_DND, SB_AIR, SB_NOTE, SB_COUNT };
 static void status_bar(){
-  int W=SW(); char t[8]; clock_str(t,rtc()/60);
-  g_text(18,7,t,14,th.text,FACE_BOLD);
-  int r=W-16;
-  Str b; if(netst.bat>=0) b.d(netst.bat).c('%'); else b.s("AC");
-  Col bc=netst.bat>=0&&netst.bat<=15&&!netst.chg?th.danger:th.text;
-  int tw=g_measure(b.b,12,FACE_UI); r-=tw; g_text(r,8,b.b,12,bc,FACE_UI); r-=24;
-  g_rect(r,10,18,10,3,fade(th.text,150)); g_rect(r+1,11,16,8,2,th.bg);
-  int fill=netst.bat<0?16:netst.bat*16/100; g_rect(r+1,11,fill,8,2,bc); r-=14;
-  if(netst.type==0){ g_text(r-14,8,"No network",12,th.danger,FACE_UI); r-=86; }
-  else { int bars=netst.type==2?4:(netst.sig+12)/25; if(bars>4) bars=4;
-    for(int i=0;i<4;i++) g_rect(r-16+i*5,20-i*3-3,3,3+i*3,1,i<bars?th.text:fade(th.dim,110));
-    r-=24; }
-  if(cfg.alarm_on){ icon(I_CLOCK,r-6,15,12,th.text); r-=18; }
-  if(cfg.dnd){ icon(I_MOON,r-6,15,12,th.text); r-=18; }
-  if(unread) g_disc(r-4,15,3,th.accent);
+  int W=SW(), pad=W<330?8:16, gap=W<330?6:9, cy=15;
+  char t[8]; clock_str(t,rtc()/60); int cw=g_measure(t,14,FACE_BOLD);
+  g_text(pad+2,7,t,14,th.text,FACE_BOLD);
+  bool batt=netst.bat>=0; Col bc=batt&&netst.bat<=15&&!netst.chg?th.danger:th.text;
+  Str pct; if(batt) pct.d(netst.bat).c('%'); else pct.s("AC");
+  int pw=g_measure(pct.b,12,FACE_UI);
+  Str cnt; int nn=unread?unread:0; if(nn>9) cnt.s("9+"); else if(nn) cnt.d(nn);
+  bool airOn=cfg.airplane!=0, btOn=cfg.bt&&netst.btpresent>0&&!airOn;
+  bool want[SB_COUNT]={false,true,btOn,cfg.alarm_on!=0,cfg.dnd!=0,airOn,unread>0};
+  const char* label=netst.type==1?netst.name:netst.type==2?"Ethernet":airOn?"Airplane":"Offline";
+  int lw=g_measure(label,12,FACE_UI); if(lw>W/3) lw=W/3;
+  int netw=16, batw=22, notew=14+(cnt.n?g_measure(cnt.b,11,FACE_BOLD)+2:0);
+  int avail=W-2*pad-cw-14;                                   // room for everything right of the clock
+  auto need=[&](const bool* on)->int{ int n=netw+gap+batw; if(on[SB_PCT]) n+=pw+4;
+    if(on[SB_BT]) n+=14+gap; if(on[SB_ALARM]) n+=13+gap; if(on[SB_DND]) n+=13+gap; if(on[SB_AIR]) n+=14+gap; if(on[SB_NOTE]) n+=notew+gap; return n; };
+  static const int DROP[]={SB_PCT,SB_BT,SB_ALARM,SB_DND,SB_AIR,SB_NOTE};
+  for(int i=0;i<6&&need(want)>avail;i++) want[DROP[i]]=false;
+  int r=W-pad;
+  // battery (drawn, so the level is exact)
+  if(want[SB_PCT]){ r-=pw; g_text(r,8,pct.b,12,bc,FACE_UI); r-=4; }
+  r-=batw; g_rect(r,10,19,10,3,fade(bc,150)); g_rect(r+1,11,17,8,2,th.bg); g_rect(r+19,13,2,4,1,fade(bc,150));
+  int fill=batt?netst.bat*15/100:15; if(fill<1) fill=1; g_rect(r+2,12,fill,6,1,bc);
+  if(netst.chg) icon_n("lightning-charge-fill",r+9,15,9,batt?th.bg:th.text);
+  r-=gap+netw; int nx=r+netw/2;
+  const char* ni=airOn||netst.type==0?"wifi-off":netst.type==2?"ethernet":netst.sig>66?"wifi":netst.sig>33?"wifi-2":"wifi-1";
+  icon_n(ni,nx,cy,15,netst.type==0||airOn?th.danger:th.text); r-=gap;
+  if(want[SB_AIR]){ r-=14; icon_n("airplane-fill",r+7,cy,13,th.text); r-=gap; }
+  if(want[SB_DND]){ r-=13; icon_n("moon-fill",r+6,cy,12,th.text); r-=gap; }
+  if(want[SB_ALARM]){ r-=13; icon_n("alarm-fill",r+6,cy,12,th.text); r-=gap; }
+  if(want[SB_BT]){ r-=14; icon_n("bluetooth",r+7,cy,13,th.text); r-=gap; }
+  if(want[SB_NOTE]){ r-=notew; icon_n("bell-fill",r+6,cy,12,th.accent); if(cnt.n) g_text(r+14,8,cnt.b,11,th.accent,FACE_BOLD); r-=gap; }
+  // network name fills whatever is left between the clock and the icons, and shortens with an ellipsis
+  int lx=pad+2+cw+gap+2, room=r-lx; if(room>=44){ if(lw>room) lw=room; g_text(lx,8,label,12,netst.type?th.dim:th.danger,FACE_UI,lw); }
 }
 static bool titlebar;
 static void nav_bar(){
@@ -175,7 +198,7 @@ int list(List& l,int y0,int y1,int n,row_fn fn,void* ctx,const char* empty){
     int y=y0+i*RH-l.scroll; Row r=fn(i,ctx);
     card(12,y+3,W-24,RH-6); if(i==l.sel) g_rect(12,y+3,W-24,RH-6,12,fade(th.accent,70));
     int tx=28;
-    if(r.icon>=0){ g_disc(39,y+29,18,fade(th.accent,60)); icon(r.icon,39,y+29,17,th.accent); tx=70; }
+    if(r.icon>=0||r.iname){ g_disc(39,y+29,18,fade(th.accent,60)); if(r.iname) icon_n(r.iname,39,y+29,17,th.accent); else icon(r.icon,39,y+29,17,th.accent); tx=70; }
     int vw=r.value?g_measure(r.value,13)+12:0;
     g_text(tx,r.sub?y+10:y+20,r.title,15,th.text,FACE_UI,W-tx-28-vw);
     if(r.sub) g_text(tx,y+31,r.sub,12,th.dim,FACE_UI,W-tx-28-vw);

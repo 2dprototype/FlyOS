@@ -1,9 +1,9 @@
 // FlyBoard 3 hardware definition (shared by the OS and the emulator)
 #pragma once
 #include <stdint.h>
-#define RAM_SIZE   0x400000u     // 4 MB
+#define RAM_SIZE   0x2000000u    // 32 MB
 #define LOAD_ADDR  0x1000u
-#define APP_ADDR   0x300000u     // loadable .fly programs
+#define APP_ADDR   0x1F00000u    // loadable .fly programs
 #define APP_MAX    0x40000u
 #define MMIO 0xF0000000u
 enum {
@@ -16,6 +16,8 @@ enum {
   R_VEC_TIMER=0x50, R_VEC_SYS=0x54, R_VEC_YIELD=0x58, R_VEC_FAULT=0x5C,
   R_DISK_LBA=0x60, R_DISK_ADDR=0x64, R_DISK_CMD=0x68,
   R_MODEM_TX=0x70, R_MODEM_RX=0x74, R_EVENT_RX=0x78, R_DATE=0x7C,
+  R_NET_STATE=0xB0,                   // host fetch: 0 idle, 1 busy, 2 done, 3 failed
+  R_NET_SIZE=0xB4, R_NET_DST=0xB8, R_NET_OFF=0xBC, R_NET_GO=0xC0, R_NET_KIND=0xC4, R_NET_W=0xC8, R_NET_H=0xCC,
   G_ARG=0x80,                         // 8 argument registers: 0x80..0x9C
   G_CMD=0xA0, G_RESULT=0xA4
 };
@@ -36,7 +38,8 @@ enum {
   GC_BLIT,       // src srcW srcH x y w h
   GC_LAYER,      // yOffsetDp alpha(0..256)
   GC_FONTNAME,   // index destination(24 bytes)
-  GC_PRESENT
+  GC_PRESENT,
+  GC_PATH        // icon addr cx*16 cy*16 size*16 colour   (filled, anti-aliased polygon icon from icons.fic)
 };
 enum { FACE_UI=0, FACE_BOLD, FACE_LIGHT, FACE_MONO };
 // input events: type<<24 | payload
