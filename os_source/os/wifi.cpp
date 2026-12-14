@@ -2,7 +2,7 @@
 // The OS talks to the host through the virtual modem (AT+WIFI*); the emulator drives the PC's real adapter.
 #include "ui.h"
 struct WN { char ssid[34]; int sig; bool sec, saved, cur; };
-static WN nets[24]; static int nn, scanst; static u32 last_scan;
+static WN nets[24]; static int nn, scanst; static u32 last_scan; static char scanmsg[100];
 static int num(const char* s){ int v=0; while(*s>='0'&&*s<='9') v=v*10+*s++-'0'; return v; }
 void radio_apply(){
   static int a=-1, b=-1;
@@ -12,7 +12,8 @@ void radio_apply(){
 static void poll_nets(){
   char* r=(char*)kalloc(3072); if(!r) return;
   if(modem("AT+WIFI?",r,3072)&&r[0]=='+'){
-    char* p=r; while(*p&&*p!=':') p++; if(*p) p++; scanst=num(p); int n=0;
+    char* p=r; while(*p&&*p!=':') p++; if(*p) p++; scanst=num(p); int n=0; scanmsg[0]=0;
+    { char* q=p; int bars=0; while(*q&&*q!='\n'){ if(*q=='|'&&++bars==3){ str_cpy(scanmsg,q+1,100); for(char* z=scanmsg;*z;z++) if(*z=='\n'||*z=='\r'){ *z=0; break; } break; } q++; } }
     while(*p&&*p!='\n') p++; if(*p) p++;
     while(*p&&n<24){ char* e=p; while(*e&&*e!='\n') e++; char z=*e; *e=0;
       WN& w=nets[n]; int f=0; char* q=p; char* fs[5]={q,0,0,0,0};
@@ -53,8 +54,8 @@ static void connect_to(WN& w){
   if(!modem(big)){ message("Wi-Fi","Could not start connecting."); return; }
   Str what; what.s("Connecting to ").s(ssid);
   if(!wait_job(what.b)){ if(pass[0]){ Str s; s.s("AT+WIFIFORGET=").s(ssid); modem(s.b); } rescan(); return; }
-  for(int i=0;i<40;i++){ net_refresh(); if(netst.type==1&&str_eq(netst.name,ssid)) break; page("Wi-Fi"); g_center(SW()/2,SH()/2,"Getting an address...",14,th.dim); if(!frame()) return; task_sleep(250); }
-  if(netst.type==1&&str_eq(netst.name,ssid)){ notify("Wi-Fi",ssid); } else message("Wi-Fi","Connected to the adapter, but no network yet. Check the password.");
+  for(int i=0;i<24;i++){ net_refresh(); if(netst.type==1&&netst.ip[0]) break; page("Wi-Fi"); g_center(SW()/2,SH()/2,"Getting an address...",14,th.dim); if(!frame()) return; task_sleep(250); }
+  notify("Wi-Fi",netst.type==1&&netst.ip[0]?ssid:"Connected, waiting for an IP address");
   rescan();
 }
 static Row net_row(int i,void*){
@@ -79,7 +80,7 @@ void wifi_screen(){
     if(hit(12,y,W-24,52)&&netst.btpresent>0&&!cfg.airplane){ cfg.bt^=1; config_save(); radio_apply(); } y+=62;
     g_text(20,y,cfg.airplane?"Wi-Fi is off in airplane mode":scanst==1?"Looking for networks...":"Available networks",13,th.dim); y+=24;
     if(cfg.airplane){ g_center(W/2,y+40,"Turn off airplane mode to use Wi-Fi",14,th.dim); }
-    else { int got=list(l,y,bottom(),nn,net_row,0,scanst==1?"Scanning...":"No networks found");
+    else { int got=list(l,y,bottom(),nn,net_row,0,scanst==1?"Scanning...":scanmsg[0]?scanmsg:"No networks found");
       if(got>=0&&got<nn) connect_to(nets[got]); }
     if(!frame()) break;
   }

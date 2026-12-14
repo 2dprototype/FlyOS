@@ -28,6 +28,7 @@
 #include "gpu.h"
 #include "net.h"
 #include "hostnet.h"
+#include "audio.h"
 
 static HostMon& hostmon(){ static HostMon m; static bool on=false; if(!on){ on=true; m.start(); } return m; }
 static PhoneNet& phonenet(){ static PhoneNet n; static bool on=false; if(!on){ on=true; const char* f=getenv("FLYOS_NUMBER"); n.start(hostmon().get().host,f?f:""); } return n; }
@@ -44,9 +45,11 @@ struct Board : Bus {
   std::fstream sd; std::deque<char> mrx, urc; std::deque<uint32_t> input; std::string mline, last_fault, serial, clipboard;
   std::deque<uint32_t> beeps;
   HostMon& mon=hostmon(); PhoneNet& net=phonenet();
-  Fetch fetchj; Wifi wifi; Probe probe; bool airplane=false, btOn=true; uint32_t net_dst=0, net_off=0;
-  bool probed=false;
+  Fetch fetchj; Wifi wifi; Probe probe; AudioDev audio; HostFS hostfs; uint32_t aud_addr=0, aud_len=0, aud_arg=0; bool airplane=false, btOn=true; uint32_t net_dst=0, net_off=0;
+  bool probed=false, sd_dirty=false;
   void service(){                                  // real devices: call every ~10 ms
+    if(sd_dirty){ sd.flush(); sd_dirty=false; }
+    audio.virt_advance(5); { static int tick=0; if(++tick%4==0) audio.update_bands(); }
     HostInfo h=mon.get(); net.net_up=!airplane&&(h.type[0]!='n'||getenv("FLYOS_FORCE_NET"));
     net.poll(); while(!net.urc.empty()){ feed(urc,net.urc.front()+"\n"); net.urc.pop_front(); } }
 
@@ -122,6 +125,8 @@ struct Board : Bus {
       case R_DPI: return (uint32_t)std::lround(160*gpu.density);
       case R_FONTS: return (uint32_t)gpu.families.size();
       case G_RESULT: return gres;
+      case AUD_STATE: return (uint32_t)audio.state.load(); case AUD_POS: return audio.pos_ms(); case AUD_DUR: return audio.dur_ms(); case AUD_VOL: return (uint32_t)audio.vol.load();
+      case AUD_BANDS: case AUD_BANDS+4: case AUD_BANDS+8: case AUD_BANDS+12: { int b=(int)(a-MMIO-AUD_BANDS); return audio.bands[b]|(audio.bands[b+1]<<8)|(audio.bands[b+2]<<16)|((uint32_t)audio.bands[b+3]<<24); }
       case R_NET_STATE: return (uint32_t)fetchj.state.load();
       case R_NET_SIZE: return fetchj.state==2?fetchj.size():0;
       case R_NET_KIND: return (uint32_t)fetchj.kind; case R_NET_W: return (uint32_t)fetchj.w; case R_NET_H: return (uint32_t)fetchj.h;
@@ -148,9 +153,15 @@ struct Board : Bus {
         if(daddr>RAM_SIZE-512||daddr<guard) cpu.fault("disk dma out of range");
         sd.clear();
         if(v==1){ memset(ram+daddr,0,512); sd.seekg((std::streamoff)lba*512); sd.read((char*)ram+daddr,512); }
-        else { sd.seekp((std::streamoff)lba*512); sd.write((char*)ram+daddr,512); sd.flush(); }
+        else { sd.seekp((std::streamoff)lba*512); sd.write((char*)ram+daddr,512); sd_dirty=true; }
         cpu.cycles+=2000; break;
       case R_MODEM_TX: if(v=='\n'){ modem(mline); mline.clear(); } else if(mline.size()<1500) mline+=(char)v; break;
+      case AUD_ADDR: aud_addr=v; break; case AUD_LEN: aud_len=v; break; case AUD_ARG: aud_arg=v; break; case AUD_VOL: audio.vol=std::min(v,100u); break;
+      case AUD_CMD:
+        if(v==5){ if(aud_addr>=guard&&(uint64_t)aud_addr+aud_len<=RAM_SIZE&&aud_len) audio.start(std::vector<uint8_t>(ram+aud_addr,ram+aud_addr+aud_len),aud_arg&1); else audio.state=AudioDev::ERR; }
+        else if(v==6){ std::string full; std::string rel=cstr(aud_addr); std::vector<uint8_t> b; bool ok=hostfs.full(rel,full); if(ok){ FILE* f=fopen(full.c_str(),"rb"); if(f){ fseek(f,0,SEEK_END); long sz=ftell(f); fseek(f,0,SEEK_SET); if(sz>0&&sz<(64l<<20)){ b.resize(sz); ok=fread(b.data(),1,sz,f)==(size_t)sz; } else ok=false; fclose(f); } else ok=false; }
+          if(ok) audio.start(std::move(b),aud_arg&1); else audio.state=AudioDev::ERR; }
+        else audio.command(v,aud_arg); break;
       case R_NET_DST: net_dst=v; break; case R_NET_OFF: net_off=v; break;
       case R_NET_GO:{ if(fetchj.state!=2||net_dst<guard||(uint64_t)net_dst+v>RAM_SIZE) break; uint32_t sz=fetchj.size();
         if(net_off<sz){ uint32_t n=std::min(v,sz-net_off); memcpy(ram+net_dst,fetchj.data()+net_off,n); } break; }
@@ -177,7 +188,7 @@ struct Board : Bus {
     else if(c=="ATH") net.hangup();
     else if(c.rfind("AT+CMGS=",0)==0){ std::string a=c.substr(8); size_t i=a.find(','); if(i==std::string::npos||!net.sms(a.substr(0,i),a.substr(i+1))) rep="+CME: NOT DELIVERED\nERROR\n"; }
     else if(c=="AT+WIFISCAN"){ wifi.do_scan(h.type[0]=='w'?h.name:""); }
-    else if(c=="AT+WIFI?"){ std::string r="+WIFI:"+std::to_string(wifi.scan.load())+"|"+(airplane?"0":wifi.radio?"1":"0")+"|"+(h.type[0]=='w'?h.name:"")+"\n";
+    else if(c=="AT+WIFI?"){ std::string r="+WIFI:"+std::to_string(wifi.scan.load())+"|"+(airplane?"0":wifi.radio?"1":"0")+"|"+(h.type[0]=='w'?h.name:"")+"|"+(wifi.scan==2?wifi.scanmsg:"")+"\n";
       if(wifi.scan==2) for(auto& n:wifi.nets) r+=n.ssid+"|"+std::to_string(n.sig)+"|"+(n.open?"0":"1")+"|"+(n.saved?"1":"0")+"|"+(h.type[0]=='w'&&n.ssid==h.name?"1":"0")+"\n"; rep=r+"OK\n"; }
     else if(c.rfind("AT+WIFICONN=",0)==0){ std::string a=c.substr(12); size_t i=a.find('\x01'); std::string ss=a.substr(0,i), pw=i==std::string::npos?"":a.substr(i+1), sec="WPA2-Personal";
       for(auto& n:wifi.nets) if(n.ssid==ss) sec=n.sec; if(pw.empty()&&sec!="Open"){ bool sv=false; for(auto& n:wifi.nets) if(n.ssid==ss&&n.saved) sv=true; if(!sv) sec="Open"; }
@@ -195,6 +206,23 @@ struct Board : Bus {
     else if(c=="AT+FETCHCANCEL"){ fetchj.gen++; fetchj.state=0; }
     else if(c.rfind("AT+PING=",0)==0){ auto t0=std::chrono::steady_clock::now(); sock_t s=up?dial(c.substr(8),"80"):BAD_SOCK; if(s==BAD_SOCK) rep="ERROR\n"; else { sock_close(s);
       long ms=(long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-t0).count(); rep="reply from "+c.substr(8)+" time="+std::to_string(ms)+"ms (tcp/80)\nOK\n"; } }
+    else if(c.rfind("AT+HLS=",0)==0) rep=hostfs.ls(c.substr(7));
+    else if(c.rfind("AT+HSTAT=",0)==0) rep=hostfs.stat(c.substr(9));
+    else if(c=="AT+HINFO") rep=std::string("+HINFO:")+(hostfs.root.empty()?"0":"1")+"|"+hostfs.root+"\nOK\n";
+    else if(c.rfind("AT+HGET=",0)==0){ std::string a=c.substr(8), rel=a; uint64_t off=0,len=0; size_t k=a.find(','); if(k!=std::string::npos){ rel=a.substr(0,k); off=strtoull(a.c_str()+k+1,0,10); size_t k2=a.find(',',k+1); if(k2!=std::string::npos) len=strtoull(a.c_str()+k2+1,0,10); }
+      std::string full; if(!hostfs.full(rel,full)) rep="ERROR\n"; else fetchj.start_file(full,off,len); }
+    else if(c.rfind("AT+HPUT=",0)==0){ std::string a=c.substr(8); size_t k1=a.find(','), k2=k1==std::string::npos?k1:a.find(',',k1+1), k3=k2==std::string::npos?k2:a.find(',',k2+1);
+      if(k3==std::string::npos) rep="ERROR\n"; else { uint32_t ad=(uint32_t)strtoul(a.c_str(),0,10), ln=(uint32_t)strtoul(a.c_str()+k1+1,0,10); bool app=a[k2+1]=='1';
+        if(ln&&(ad<guard||(uint64_t)ad+ln>RAM_SIZE)) rep="ERROR\n"; else if(!hostfs.put(a.substr(k3+1),ln?ram+ad:nullptr,ln,app)) rep="ERROR\n"; } }
+    else if(c.rfind("AT+HMKDIR=",0)==0){ if(!hostfs.mkdir(c.substr(10))) rep="ERROR\n"; }
+    else if(c.rfind("AT+HDEL=",0)==0){ if(!hostfs.del(c.substr(8))) rep="ERROR\n"; }
+    else if(c.rfind("AT+HREN=",0)==0){ std::string a=c.substr(8); size_t k=a.find('|'); if(k==std::string::npos||!hostfs.ren(a.substr(0,k),a.substr(k+1))) rep="ERROR\n"; }
+    else if(c.rfind("AT+TAGS=",0)==0||c.rfind("AT+ART=",0)==0||c.rfind("AT+IMGMEM=",0)==0){ bool art=c[3]=='A', raw=c[3]=='I'; std::string a=c.substr(art?7:raw?10:8); uint32_t ad=(uint32_t)strtoul(a.c_str(),0,10); size_t k=a.find(','); uint32_t ln=k==std::string::npos?0:(uint32_t)strtoul(a.c_str()+k+1,0,10); size_t k2=k==std::string::npos?k:a.find(',',k+1); int mw=k2==std::string::npos?256:atoi(a.c_str()+k2+1);
+      if(!ln||ad<guard||(uint64_t)ad+ln>RAM_SIZE) rep="ERROR\n"; else { Tags t; bool ok=raw?false:parse_tags(ram+ad,ln,t);
+        auto clean=[](std::string s){ for(auto& ch:s) if(ch=='|'||ch=='\n'||ch=='\r') ch=' '; return s; };
+        if(raw){ fetchj.start_image_bytes(std::vector<uint8_t>(ram+ad,ram+ad+ln),mw); }
+        else if(art){ if(!ok||t.art.empty()) rep="ERROR\n"; else fetchj.start_image_bytes(std::move(t.art),mw); }
+        else rep="+TAGS:"+clean(t.title)+"|"+clean(t.artist)+"|"+clean(t.album)+"|"+clean(t.year)+"|"+clean(t.track)+"|"+clean(t.genre)+"|"+(t.art.empty()?"0":"1")+"\nOK\n"; } }
     else if(c.rfind("AT+HTTPGET=",0)==0&&up){
       std::string a=c.substr(11); size_t i=a.find(','), j=i==std::string::npos?i:a.find(',',i+1); sock_t s=BAD_SOCK;
       if(j!=std::string::npos) s=dial(a.substr(0,i),a.substr(i+1,j-i-1));

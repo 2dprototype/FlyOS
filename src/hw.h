@@ -18,6 +18,8 @@ enum {
   R_MODEM_TX=0x70, R_MODEM_RX=0x74, R_EVENT_RX=0x78, R_DATE=0x7C,
   R_NET_STATE=0xB0,                   // host fetch: 0 idle, 1 busy, 2 done, 3 failed
   R_NET_SIZE=0xB4, R_NET_DST=0xB8, R_NET_OFF=0xBC, R_NET_GO=0xC0, R_NET_KIND=0xC4, R_NET_W=0xC8, R_NET_H=0xCC,
+  AUD_CMD=0xD0, AUD_ADDR=0xD4, AUD_LEN=0xD8, AUD_ARG=0xDC,   // music device: 1 play 2 pause 3 stop 4 seek(ms) 5 open from RAM 6 open /host file
+  AUD_STATE=0xE0, AUD_POS=0xE4, AUD_DUR=0xE8, AUD_VOL=0xEC, AUD_BANDS=0xF0,   // state 0 idle 1 loading 2 playing 3 paused 4 ended 5 error; 16 spectrum bytes at AUD_BANDS..+15
   G_ARG=0x80,                         // 8 argument registers: 0x80..0x9C
   G_CMD=0xA0, G_RESULT=0xA4
 };

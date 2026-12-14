@@ -9,6 +9,7 @@
   #include <winsock2.h>
   #include <ws2tcpip.h>
   #include <iphlpapi.h>
+  #include <wlanapi.h>
   #include <windows.h>
   typedef SOCKET usock_t;
   #define BAD_USOCK INVALID_SOCKET
@@ -92,8 +93,11 @@ struct HostMon {
         sockaddr_in* sa=(sockaddr_in*)a->FirstUnicastAddress->Address.lpSockaddr; inet_ntop(AF_INET,&sa->sin_addr,n.ip,sizeof n.ip);
         bool wifi=a->IfType==IF_TYPE_IEEE80211; snprintf(n.type,sizeof n.type,"%s",wifi?"wifi":"eth");
         WideCharToMultiByte(CP_UTF8,0,a->FriendlyName,-1,n.name,sizeof n.name,0,0); n.signal=100; gotwifi=wifi; if(wifi) break; }
-    if(gotwifi){ std::string t=sh("netsh wlan show interfaces 2>nul"); std::string ss=val(t,"SSID"), sg=val(t,"Signal");
-      if(!ss.empty()) snprintf(n.name,sizeof n.name,"%s",ss.c_str()); if(!sg.empty()) n.signal=atoi(sg.c_str()); }
+    if(gotwifi){ HANDLE wh=0; DWORD wv; if(WlanOpenHandle(2,0,&wv,&wh)==ERROR_SUCCESS){ PWLAN_INTERFACE_INFO_LIST il=0;
+        if(WlanEnumInterfaces(wh,0,&il)==ERROR_SUCCESS&&il){ for(DWORD i=0;i<il->dwNumberOfItems;i++){ PWLAN_CONNECTION_ATTRIBUTES ca=0; DWORD cs=0; WLAN_OPCODE_VALUE_TYPE ot;
+            if(WlanQueryInterface(wh,&il->InterfaceInfo[i].InterfaceGuid,wlan_intf_opcode_current_connection,0,&cs,(PVOID*)&ca,&ot)==ERROR_SUCCESS&&ca){
+              if(ca->isState==wlan_interface_state_connected){ int L=ca->wlanAssociationAttributes.dot11Ssid.uSSIDLength; if(L>40) L=40; memcpy(n.name,ca->wlanAssociationAttributes.dot11Ssid.ucSSID,L); n.name[L]=0; n.signal=(int)ca->wlanAssociationAttributes.wlanSignalQuality; WlanFreeMemory(ca); break; } WlanFreeMemory(ca); } }
+          WlanFreeMemory(il); } WlanCloseHandle(wh,0); } }
 #else
     gethostname(n.host,sizeof n.host);
     ifaddrs* ifa=0; if(!getifaddrs(&ifa)){ for(ifaddrs* p=ifa;p;p=p->ifa_next){

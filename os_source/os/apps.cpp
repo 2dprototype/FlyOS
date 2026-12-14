@@ -223,7 +223,7 @@ static bool copy_file(const char* from,const char* to){
   u32 sz=0; if(fs_stat(from,&sz)!=1||str_eq(from,to)||sz>200000) return false;
   char* t=(char*)kalloc(sz+1); if(!t) return false; int k=fs_read(from,t,sz); bool ok=k>=0&&fs_write(to,t,k); kfree(t); return ok;
 }
-void app_files(){
+static void app_files_old(){
   char cwd[64]="/sd"; if(fs_stat(cwd)!=2) str_cpy(cwd,"/",64);
   static char clip[64]; List l;
   for(;;){

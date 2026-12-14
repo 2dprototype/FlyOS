@@ -21,8 +21,11 @@ struct Str { char b[96]; int n=0; Str(){b[0]=0;}
     if(v<0)c('-'); while(i) c(t[--i]); return *this; } };
 
 inline u32 millis(){ return reg(R_TIMER_MS); }
+inline const char* kstrstr(const char* h,const char* n){ for(;*h;h++){ const char* a=h; const char* b=n; while(*a&&*b&&*a==*b){ a++; b++; } if(!*b) return h; } return 0; }
 inline u32 rtc(){ return reg(R_RTC); }           // seconds since midnight
 void klog(const char*); u32 rnd();
+inline u32 u64_mul(u32 a,u32 b){ return a*b; }
+inline const char* strchr_(const char* s,u8 c){ for(;*s;s++) if((u8)*s==c) return s; return 0; }
 
 // ---- tasks (preemptive) ----
 typedef void (*task_fn)(void*);
@@ -43,5 +46,11 @@ int  fs_read(const char* path,char* buf,int max); // bytes read, -1 on error
 bool fs_write(const char* path,const char* data,int len,bool append=false);
 bool fs_remove(const char* path); bool fs_mkdir(const char* path);
 bool fs_list(const char* path,list_cb,void* ctx);
+struct FsInfo { const char* name; u32 size; bool dir; u8 attr; u16 mdate,mtime; };   // mdate/mtime: FAT format; attr bit1 = hidden
+typedef void (*list_ex_cb)(const FsInfo*,void* ctx);
+bool fs_list_ex(const char* path,list_ex_cb,void* ctx); bool fs_info(const char* path,FsInfo* out);
+bool fs_rename(const char* from,const char* to);                  // same volume only
+int  fs_read_at(const char* path,u32 off,char* buf,int len);      // partial read
+void fs_abspath_n(const char* cwd,const char* in,char* out,int cap); u32 fat_total_kb(); bool fs_host_up();
 bool fs_mount(const char* where); bool fs_umount(); const char* fs_mountpoint(); u32 fat_free_kb();
 void apps_main();

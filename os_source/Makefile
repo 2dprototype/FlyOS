@@ -1,7 +1,7 @@
 CXX=g++
 OSFLAGS=-m32 -march=i386 -ffreestanding -fno-pic -fno-pie -fno-exceptions -fno-rtti -fno-stack-protector \
   -fno-asynchronous-unwind-tables -fno-tree-loop-distribute-patterns -fno-threadsafe-statics -mgeneral-regs-only -O2
-SRC=os/start.S $(addprefix os/,kernel.cpp fs.cpp gfx3d.cpp icons.cpp ui.cpp phone.cpp home.cpp shell.cpp demos.cpp apps.cpp tools.cpp wifi.cpp browser.cpp) os/icons_blob.S
+SRC=os/start.S $(addprefix os/,kernel.cpp fs.cpp gfx3d.cpp icons.cpp ui.cpp phone.cpp home.cpp shell.cpp demos.cpp apps.cpp tools.cpp wifi.cpp browser.cpp files.cpp viewers.cpp music.cpp) os/icons_blob.S
 all: flyos.bin flyemu-headless sd.img
 flyos.bin: $(SRC) os/*.h os/link.ld ../src/hw.h os/icons.fic
 	rm -rf build && mkdir -p build

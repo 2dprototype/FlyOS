@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Create a 16 MB FAT16 SD image. usage: mkdisk.py out.img file..."""
+"""Create a 64 MB FAT16 SD image. usage: mkdisk.py out.img file..."""
 import sys,struct,os
-SPC,RSVD,NF,ROOT,TOTAL,FATSZ=4,1,2,512,32768,32
+SPC,RSVD,NF,ROOT,TOTAL,FATSZ=4,1,2,512,131072,128
 img=bytearray(TOTAL*512)
-struct.pack_into('<3s8sHBHBHHBHHHII',img,0,b'\xeb\x3c\x90',b'FLYOS   ',512,SPC,RSVD,NF,ROOT,TOTAL,0xF8,FATSZ,63,255,0,0)
+struct.pack_into('<3s8sHBHBHHBHHHII',img,0,b'\xeb\x3c\x90',b'FLYOS   ',512,SPC,RSVD,NF,ROOT,0,0xF8,FATSZ,63,255,0,TOTAL)
 struct.pack_into('<BBBI11s8s',img,36,0x80,0,0x29,0x46,b'FLYSD      ',b'FAT16   ')
 img[510:512]=b'\x55\xaa'
 root=(RSVD+NF*FATSZ)*512; data=root+ROOT*32

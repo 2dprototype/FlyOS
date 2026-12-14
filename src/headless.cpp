@@ -27,7 +27,7 @@ int main(int argc,char** argv){
   if(argc<6){ fprintf(stderr,"usage: %s flyos.bin sd.img fontdir script outdir\n",argv[0]); return 1; }
   static Gpu gpu; if(!gpu.loadFonts(argv[3])){ fprintf(stderr,"no fonts\n"); return 1; }
   gpu.resize(360,720,2);
-  auto bd=std::make_unique<Board>(gpu); if(!bd->load(argv[1],argv[2])) return 1;
+  auto bd=std::make_unique<Board>(gpu); if(!bd->load(argv[1],argv[2])) return 1; bd->audio.virt=true; if(const char* sh=getenv("FLYOS_SHARE")) bd->hostfs.root=sh;
   std::ifstream s(argv[4]); std::string line; size_t logged=0;
   auto run=[&](int ms){ for(int i=0;i<ms/5&&bd->power;i++){ bd->run(bd->cpu.cycles+HZ/200); bd->service();
       if(bd->serial.size()>logged){ fputs(bd->serial.c_str()+logged,stdout); logged=bd->serial.size(); } } };

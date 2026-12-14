@@ -48,6 +48,19 @@ static void run(char** a,int n,const char* in,Out& out){
   else if(is("rm")){ for(int i=1;i<n;i++){ fs_abspath(cwd,a[i],p); if(!fs_remove(p)) fail("cannot remove"); } }
   else if(is("mkdir")){ if(need(2)&&!fs_mkdir(p)) fail("failed"); }
   else if(is("touch")){ if(need(2)&&!fs_write(p,"",0,true)) fail("failed"); }
+  else if(is("fstest")){ int bad=0; auto chk=[&](bool ok,const char* what){ if(!ok){ bad++; Str t; t.s("FAIL ").s(what); out.line(t.b); } };
+    fs_mkdir("/sd/Test Folder"); chk(fs_stat("/sd/Test Folder")==2,"mkdir long");
+    chk(fs_write("/sd/Test Folder/A Long File Name.txt","hello",5),"write long"); char b[16]; chk(fs_read("/sd/test folder/a long file name.txt",b,16)==5,"read ci");
+    chk(fs_write("/sd/Test Folder/Mixed Case.MP3","x",1),"write 2"); chk(fs_write("/sd/lower.txt","y",1),"write lower"); chk(fs_write("/sd/UPPER.TXT","y",1),"write upper");
+    chk(fs_rename("/sd/Test Folder/A Long File Name.txt","/sd/Test Folder/Renamed \xC3\xA9 file.txt"),"rename"); chk(fs_stat("/sd/Test Folder/Renamed \xC3\xA9 file.txt")==1,"stat renamed");
+    fs_mkdir("/sd/Test Folder/Sub"); chk(fs_rename("/sd/Test Folder/Mixed Case.MP3","/sd/Test Folder/Sub/Moved.mp3"),"move"); chk(fs_stat("/sd/Test Folder/Sub/Moved.mp3")==1,"stat moved");
+    u32 n=3000000; char* big=(char*)kalloc(n); char* rd=(char*)kalloc(n); if(big&&rd){ for(u32 i=0;i<n;i++) big[i]=(char)(i*7+i/512); u32 t0=millis(); chk(fs_write("/sd/Test Folder/big.bin",big,n),"write big"); u32 t1=millis(); chk(fs_read("/sd/Test Folder/big.bin",rd,n)==(int)n,"read big");
+      bool same=true; for(u32 i=0;i<n;i++) if(rd[i]!=big[i]){ same=false; break; } chk(same,"big compare"); Str t; t.s("3MB write ").d(t1-t0).s(" ms, read ").d(millis()-t1).s(" ms"); out.line(t.b);
+      char part[100]; chk(fs_read_at("/sd/Test Folder/big.bin",70000,part,100)==100,"read_at"); bool ps=true; for(int i=0;i<100;i++) if(part[i]!=big[70000+i]) ps=false; chk(ps,"read_at data"); }
+    kfree(big); kfree(rd);
+    chk(!fs_remove("/sd/Test Folder"),"nonempty dir kept"); chk(fs_remove("/sd/Test Folder/big.bin"),"rm big"); chk(fs_remove("/sd/Test Folder/Sub/Moved.mp3"),"rm moved"); chk(fs_remove("/sd/Test Folder/Sub"),"rm sub"); chk(fs_remove("/sd/Test Folder/Renamed \xC3\xA9 file.txt"),"rm renamed"); chk(fs_remove("/sd/Test Folder"),"rm dir");
+    fs_write("/sd/keep me.txt","keep",4); fs_mkdir("/sd/Keep Dir"); fs_write("/sd/Keep Dir/in side.txt","z",1);
+    out.line(bad?"fstest: FAILED":"fstest: all passed"); }
   else if(is("find")){ if(n<2) str_cpy(p,cwd,64); FindCtx f={&out,p,n>2?a[2]:0,0}; fs_list(p,find_cb,&f); }
   else if(is("mount")){ if(n>1){ if(!fs_mount(p)) fail("failed"); } else { out.line("ramfs on /"); if(*fs_mountpoint()){ out.s("sdcard(fat16) on "); out.line(fs_mountpoint()); } } }
   else if(is("umount")){ if(!fs_umount()) fail("nothing mounted"); }

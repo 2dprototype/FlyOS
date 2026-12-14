@@ -1,4 +1,5 @@
 // FlyEmu: SDL3 front end. The window is the device screen; it renders at the monitor's real pixels.
+#include <filesystem>
 #include "board.h"               // first: winsock2.h must precede windows.h
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -12,12 +13,13 @@ static const float DENSITIES[]={0,1.0f,1.5f,2.0f,3.0f};   // 0 = match the monit
 
 struct App {
   Gpu gpu; std::unique_ptr<Board> bd; std::string dir;
-  SDL_Window* win=nullptr; SDL_Renderer* ren=nullptr; SDL_Texture* tex=nullptr; SDL_AudioStream* audio=nullptr; SDL_AudioStream* vmic=nullptr; SDL_AudioStream* vspk=nullptr;
+  SDL_Window* win=nullptr; SDL_Renderer* ren=nullptr; SDL_Texture* tex=nullptr; SDL_AudioStream* audio=nullptr; SDL_AudioStream* music=nullptr; SDL_AudioStream* vmic=nullptr; SDL_AudioStream* vspk=nullptr;
   int profile=0, dens=0; uint64_t origin=0; int texW=0,texH=0; bool down=false;
   SDL_FRect view{0,0,1,1};
 
   bool boot(){
     bd.reset(new Board(gpu)); origin=SDL_GetTicks();
+    { std::string sh=dir+"FlyOS-Share"; std::error_code ec; std::filesystem::create_directories(std::filesystem::u8path(sh+"/Music"),ec); bd->hostfs.root=sh; }
     return bd->load(dir+"flyos.bin",dir+"sd.img");
   }
   // pick the window size for a profile, respecting the monitor's scale and usable area
@@ -53,6 +55,12 @@ struct App {
     }
     SDL_UpdateTexture(tex,nullptr,gpu.front.data(),gpu.W*4);
     Uint8 b=(Uint8)(bd->bright*255/100); SDL_SetTextureColorMod(tex,b,b,b);
+  }
+  void pump_music(){                         // keeps ~250 ms of decoded music queued in the host audio device
+    if(!music) return; AudioDev& a=bd->audio;
+    if(a.flush.exchange(false)) SDL_ClearAudioStream(music);
+    int queued=SDL_GetAudioStreamQueued(music); a.latency=queued/4;
+    while(a.state==AudioDev::PLAYING&&queued<44100){ int16_t buf[1764*2]; int n=a.pull(buf,1764); if(n<=0) break; SDL_PutAudioStreamData(music,buf,n*4); queued+=n*4; }
   }
   void beep(uint32_t v){
     if(!audio) return; int hz=v>>16, ms=v&0xFFFF; if(hz<50||hz>8000||ms>2000) return;
@@ -116,7 +124,7 @@ struct App {
     if(SDL_GetCurrentTime(&t) && SDL_TimeToDateTime(t,&d,true)){
       bd->clock_s=d.hour*3600+d.minute*60+d.second; bd->clock_date=d.year*10000+d.month*100+d.day; }
     while(bd->power && bd->ms()<now){ bd->run(bd->cpu.cycles+HZ/200); bd->service(); }
-    voice();
+    voice(); pump_music();
     while(!bd->beeps.empty()){ beep(bd->beeps.front()); bd->beeps.pop_front(); }
     if(!bd->clipboard.empty()){ SDL_SetClipboardText(bd->clipboard.c_str()); bd->clipboard.clear(); }
     if(!bd->power && bd->reboot){ bd->net.hangup(); boot(); }
@@ -136,6 +144,7 @@ int main(int argc,char** argv){
   if(SDL_InitSubSystem(SDL_INIT_AUDIO)){
     app.audio=SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,&spec,nullptr,nullptr);
     if(app.audio) SDL_ResumeAudioStreamDevice(app.audio);
+    SDL_AudioSpec ms={SDL_AUDIO_S16,2,44100}; app.music=SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,&ms,nullptr,nullptr); if(app.music) SDL_ResumeAudioStreamDevice(app.music);
   }
   SDL_StartTextInput(app.win);
   const char* base=SDL_GetBasePath(); app.dir=base?base:"";

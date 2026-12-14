@@ -59,4 +59,6 @@ void contact_name(const char* number,char* out,int cap);
 void wifi_screen(); void radio_apply(); void app_phone(); void app_messages(); void app_contacts(); void app_web(); void app_files(); void app_notes(); void app_terminal();
 void app_calc(); void app_clock(); void app_calendar(); void app_paint(); void app_game(); void app_studio(); void app_monitor(); void app_settings();
 void edit_file(const char* path);
+void app_music(); void music_play_path(const char* path); bool music_active(); void music_media_card(int x,int y,int w); void view_image(const char* path); void view_text(const char* path);
+bool file_type_is(const char* name,const char* kind);   // kind: "audio" "image" "text"
 void lockscreen();

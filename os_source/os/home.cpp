@@ -1,9 +1,9 @@
 // The shell: home honeycomb, app switching, notification shade, recents and lock screen.
 #include "ui.h"
-struct App { const char* name; void (*fn)(); int icon; Col a,b; };
+struct App { const char* name; void (*fn)(); int icon; Col a,b; const char* iname=0; };
 static const App APPS[]={
   {"Phone",app_phone,I_PHONE,0xFF2BD99F,0xFF0E8F77},{"Messages",app_messages,I_CHAT,0xFF5AA9FF,0xFF3656D9},{"Contacts",app_contacts,I_USER,0xFFFFB45C,0xFFE0673A},
-  {"Web",app_web,I_GLOBE,0xFF49D6E9,0xFF1F7FB8},{"Files",app_files,I_FOLDER,0xFFFFD05A,0xFFD98A12},{"Notes",app_notes,I_NOTE,0xFFFF8FA8,0xFFD93F6E},{"Terminal",app_terminal,I_TERM,0xFF4A4670,0xFF1C1936},
+  {"Web",app_web,I_GLOBE,0xFF49D6E9,0xFF1F7FB8},{"Files",app_files,I_FOLDER,0xFFFFD05A,0xFFD98A12},{"Music",app_music,I_NOTE,0xFFFF6FB1,0xFF7B3FD6,"music-note-beamed"},{"Notes",app_notes,I_NOTE,0xFFFF8FA8,0xFFD93F6E},{"Terminal",app_terminal,I_TERM,0xFF4A4670,0xFF1C1936},
   {"Calculator",app_calc,I_CALC,0xFF9D7BFF,0xFF5B3CD6},{"Clock",app_clock,I_CLOCK,0xFFFF7A6B,0xFFD0343F},{"Calendar",app_calendar,I_CAL,0xFFC07BF5,0xFF7B35BE},
   {"Paint",app_paint,I_BRUSH,0xFFFF9A6B,0xFFE0447A},{"Fly Snack",app_game,I_GAME,0xFF9BDB4D,0xFF3F9142},{"3D Studio",app_studio,I_CUBE,0xFF7C8CFF,0xFF2EC4C6},{"Monitor",app_monitor,I_PULSE,0xFF3DDC97,0xFF1B6F8A},
   {"Settings",app_settings,I_GEAR,0xFF8E8AB5,0xFF4C4973}};
@@ -35,7 +35,7 @@ int ws_state(int i){ if(i<0||i>4) return 0; Running& r=running[i]; if(!r.pid||!t
 static bool app_running(int app){ for(int i=0;i<5;i++) if(running[i].pid&&running[i].app==app&&task_alive(running[i].pid)) return true; return false; }
 static void squircle(int x,int y,int s,const App& a,bool ring){
   if(ring) g_rect(x-4,y-4,s+8,s+8,s/2+4,th.card2);
-  g_rect(x,y,s,s,s/2,a.b); iconf(a.icon,x+s/2,y+s/2,s*11/20,0xFFFFFFFF); }
+  g_rect(x,y,s,s,s/2,a.b); if(a.iname) icon_n(a.iname,x+s/2,y+s/2,s*11/20,0xFFFFFFFF); else iconf(a.icon,x+s/2,y+s/2,s*11/20,0xFFFFFFFF); }
 static const char* const MONTHS[12]={"January","February","March","April","May","June","July","August","September","October","November","December"};
 static const char* const DAYS[7]={"Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"};
 static void date_str(char* out){
@@ -109,6 +109,7 @@ static void shade(){
     int y2=y1+th_+gap; tile_iname="airplane-fill"; tile(12,y2,tw,th_,I_SEND,"Airplane",cfg.airplane?"on":"off",cfg.airplane!=0,false);
     if(hit(12,y2,tw,th_)){ cfg.airplane^=1; config_save(); radio_apply(); }
     int y=y2+th_+16;
+    if(music_active()){ music_media_card(12,y,W-24); y+=60; }
     card(12,y,W-24,44); g_text(26,y+6,"Brightness",12,th.dim);
     int sx=26, sw=W-52, sy=y+28;
     g_rect(sx,sy-3,sw,6,3,th.card2); g_rect(sx,sy-3,sw*(cfg.bright-20)/80,6,3,th.accent); g_disc(sx+sw*(cfg.bright-20)/80,sy,8,th.text);
